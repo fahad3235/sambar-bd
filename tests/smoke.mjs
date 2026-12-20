@@ -1,0 +1,73 @@
+import {spawn} from "node:child_process";import fs from "node:fs";import os from "node:os";import path from "node:path";
+const shell=fs.readdirSync(path.join(os.homedir(),".cache/ms-playwright")).find(d=>d.startsWith("chromium_headless_shell"));
+const bin=path.join(os.homedir(),".cache/ms-playwright",shell,"chrome-linux","headless_shell");
+const url="file://"+path.resolve("index.html");
+let pass=0,fail=0;const check=(name,ok)=>{ok?pass++:fail++;console.log(ok?"ok":"FAIL",name);};
+for(const width of [1280,390]){
+ const port=9900+width%40;
+ const chrome=spawn(bin,["--headless","--no-sandbox","--disable-gpu",`--remote-debugging-port=${port}`,"about:blank"],{stdio:"ignore"});
+ try{
+  let targets;for(let i=0;i<50;i++){try{targets=await(await fetch(`http://127.0.0.1:${port}/json`)).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}
+  const ws=new WebSocket(targets[0].webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
+  let id=0;const pending=new Map();const errors=[];const net=[];
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){pending.get(m.id)(m);pending.delete(m.id);}
+   if(m.method==="Runtime.exceptionThrown")errors.push(m.params.exceptionDetails.text);
+   if(m.method==="Network.requestWillBeSent"&&/^https?:/.test(m.params.request.url))net.push(m.params.request.url);};
+  const send=(method,params={})=>new Promise(res=>{const i=++id;pending.set(i,res);ws.send(JSON.stringify({id:i,method,params}));});
+  await send("Runtime.enable");await send("Network.enable");await send("Page.enable");
+  await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<500});
+  await send("Page.navigate",{url});await new Promise(r=>setTimeout(r,800));
+  const ev=async expr=>{const r=await send("Runtime.evaluate",{expression:expr,returnByValue:true});return r.result?.result?.value;};
+  await ev(`localStorage.clear();location.reload()`);await new Promise(r=>setTimeout(r,600));
+  check(`${width} title`,await ev(`document.title.includes("Sambar BD")`));
+  check(`${width} 7 tabs`,await ev(`document.querySelectorAll("#tabs button").length===7`));
+  check(`${width} 7 fact cards + safety`,await ev(`document.querySelectorAll("#main .fact").length===7&&document.querySelector(".safety").textContent.includes("Never buy sambar meat")`));
+  check(`${width} no overflow`,await ev(`document.documentElement.scrollWidth<=${width}+1`));
+  await ev(`document.querySelectorAll("#tabs button")[1].click()`);
+  check(`${width} compare 4`,await ev(`document.querySelectorAll("#list .card").length===4&&document.body.textContent.includes("Rusa unicolor")&&document.body.textContent.includes("Compare only")`));
+  await ev(`document.getElementById("q").value="সম্বর হরিণ";document.getElementById("q").dispatchEvent(new Event("input"))`);
+  check(`${width} search sambar bn=1`,await ev(`document.querySelectorAll("#list .card").length===1`));
+  await ev(`document.getElementById("q").value="unicolor";document.getElementById("q").dispatchEvent(new Event("input"))`);
+  check(`${width} search sci=1`,await ev(`document.querySelectorAll("#list .card").length===1`));
+  await ev(`document.querySelectorAll("#tabs button")[2].click();
+    document.querySelector('[data-clue="size"] [data-v="huge"]').click();
+    document.querySelector('[data-clue="look"] [data-v="dark"]').click();
+    document.querySelector('[data-clue="group"] [data-v="family"]').click();
+    document.querySelector('[data-clue="habitat"] [data-v="evergreen"]').click()`);
+  check(`${width} id sambar first`,await ev(`document.querySelector("#rank li").textContent.includes("Sambar")`));
+  await ev(`document.querySelectorAll("#tabs button")[3].click()`);
+  check(`${width} 8 places/threats`,await ev(`document.querySelectorAll("#list .card").length===8`));
+  await ev(`document.querySelector('[data-k="threat"]').click()`);
+  check(`${width} threats=5`,await ev(`document.querySelectorAll("#list .card").length===5`));
+  await ev(`document.querySelector('[data-k="place"]').click()`);
+  check(`${width} places=3`,await ev(`document.querySelectorAll("#list .card").length===3`));
+  await ev(`document.querySelector('[data-k="all"]').click();
+    document.getElementById("q").value="grassbeds";document.getElementById("q").dispatchEvent(new Event("input"))`);
+  check(`${width} place search=1`,await ev(`document.querySelectorAll("#list .card").length===1`));
+  await ev(`document.querySelectorAll("#tabs button")[4].click()`);
+  check(`${width} size within`,await ev(`document.getElementById("sizeOut").textContent.includes("within the typical sambar range")`));
+  await ev(`document.getElementById("shoulder").value="90";document.getElementById("shoulder").dispatchEvent(new Event("input"));
+    document.getElementById("weight").value="80";document.getElementById("weight").dispatchEvent(new Event("input"))`);
+  check(`${width} size below`,await ev(`document.getElementById("sizeOut").textContent.includes("below typical")`));
+  await ev(`document.querySelectorAll("#tabs button")[5].click();
+    document.querySelector('input[name="date"]').value="2026-12-01";
+    document.querySelector('#f button[type="submit"]').click()`);
+  check(`${width} empty place rejected`,await ev(`document.getElementById("err").textContent.length>0`));
+  await ev(`document.querySelector('input[name="place"]').value="General evergreen area";
+    document.querySelector('select[name="species"]').value="sambar";
+    document.querySelector('input[name="count"]').value="2";
+    document.querySelector('#f button[type="submit"]').click()`);
+  check(`${width} log added`,await ev(`document.body.textContent.includes("General evergreen area")&&document.body.textContent.includes("Sambar")`));
+  await ev(`document.querySelectorAll("#tabs button")[6].click()`);
+  check(`${width} quiz options 32`,await ev(`document.querySelectorAll("input[type=radio]").length===32`));
+  await ev(`SambarCore.QUIZ.forEach((q,i)=>document.querySelector('input[name="q'+i+'"][value="'+q.ans+'"]').click());
+    document.querySelector('#qf button[type="submit"]').click()`);
+  check(`${width} quiz 8/8`,await ev(`document.getElementById("out").textContent.includes("8 / 8")`));
+  await ev(`document.getElementById("lang").click()`);
+  check(`${width} BN toggle`,await ev(`document.body.textContent.includes("সম্বর হরিণ")&&localStorage.getItem("sambardb-lang")==="bn"`));
+  check(`${width} 0 page errors`,errors.length===0);
+  check(`${width} 0 network`,net.length===0);
+  ws.close();
+ }finally{chrome.kill();}
+}
+console.log(`\n${pass}/${pass+fail} passed`);process.exit(fail?1:0);
